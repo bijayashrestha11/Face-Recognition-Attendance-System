@@ -1,83 +1,71 @@
-# import the opencv library
-import cv2
-from PIL import Image
-from keras.models import load_model
-from numpy import load
-from sklearn.preprocessing import LabelEncoder
+import logging
 import pickle
-from .constants import (path_to_facenet_model,
-                       path_to_saved_model,
-                       path_to_face_embeddings)
+
+from .constants import (
+    path_to_facenet_model,
+    path_to_saved_model,
+    path_to_face_embeddings,
+)
 from .helper_functions import get_faces, get_embedding
-from matplotlib import pyplot
 from .videoStream import WebcamVideoStream
+
+logger = logging.getLogger(__name__)
 
 
 def load_models():
-    # facenet model
-    # load the facenet model
+    """Load the FaceNet model, SVM classifier, and label encoder."""
+    from keras.models import load_model
+    from numpy import load
+    from sklearn.preprocessing import LabelEncoder
+
     fn_model = load_model(path_to_facenet_model)
-    print("Facenet Loaded Model")
-    # load dataset
+    logger.info("Facenet model loaded")
     data = load(path_to_face_embeddings)
-    trainX, trainy, testX, testy = data["arr_0"], data["arr_1"], data["arr_2"], data["arr_3"]
-    # label encode targets
+    trainX, trainy, testX, testy = (
+        data["arr_0"],
+        data["arr_1"],
+        data["arr_2"],
+        data["arr_3"],
+    )
     out_encoder = LabelEncoder()
     out_encoder.fit(trainy)
     trainy = out_encoder.transform(trainy)
     testy = out_encoder.transform(testy)
-    #  load the saved model
-    model = pickle.load(open(path_to_saved_model, 'rb'))
-    print("SVC Loaded Model")
+    model = pickle.load(open(path_to_saved_model, "rb"))
+    logger.info("SVC model loaded")
     return fn_model, model, out_encoder
 
 
-# define a video capture object
 def predict(time):
+    """Run face recognition on webcam stream for a given time.
+
+    Args:
+        time: Duration in minutes to run recognition.
+
+    Returns:
+        set: Set of recognized names.
+    """
     fn_model, model, out_encoder = load_models()
     vid = WebcamVideoStream(0, time=float(time)).start()
     names = set()
-    while(not vid.stopped):
-
-        # Capture the video frame
-        # by frame
+    while not vid.stopped:
         frame = vid.read()
-        # cv2.imshow('frame', frame)
-
-        # detect the faces in the frame
-        faces,frame = get_faces(frame, isFrame=True)
-        # Display the resulting frame
-        # cv2.imshow('frame', frame)
+        faces, frame = get_faces(frame, isFrame=True)
 
         if not len(faces):
             continue
-        # print(faces[0].shape)
-        # exit()
 
-        # get embedding vector of face
         face_embeddeds = [get_embedding(fn_model, face) for face in faces]
-        # prediction for the faces
         yhat_classes = model.predict(face_embeddeds)
         yhat_prob = model.predict_proba(face_embeddeds)
 
-        #get name 
-        i=0
         predict_names = out_encoder.inverse_transform(yhat_classes)
-        for yhat_class in yhat_classes:
+        for i, yhat_class in enumerate(yhat_classes):
             class_index = yhat_class
-            class_probability = yhat_prob[i,class_index] * 100
-            print("************Predicted: %s (%.3f)***********" % (predict_names[i], class_probability))
+            class_probability = yhat_prob[i, class_index] * 100
+            logger.info(
+                "Predicted: %s (%.3f)", predict_names[i], class_probability
+            )
             if class_probability > 95.0:
                 names.add(predict_names[i])
-            i+=1
     return names
-        
-
-
-
-    
-
-
-
-
-

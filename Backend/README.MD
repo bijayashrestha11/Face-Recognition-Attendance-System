@@ -37,9 +37,14 @@ The model will be saved inside `gdrive/My Drive/project` of your google drive, d
 Also, download `datasets-embeddings.npz` from `gdrive/My Drive/project` into your cloned dir.
 
 ```bash
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt      # core API
+pip install -r requirements-ml.txt   # + face-recognition/training stack
 source ./run.sh
 ```
+
+See the [root README](../README.md#getting-started) for the full setup guide.
 
 Cheers! There you go....
 

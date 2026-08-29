@@ -1,223 +1,218 @@
-from flask import Flask, jsonify, Response
-import json
-from bson import json_util
-from attendance.models import Classes
-from auth.models import User
+import logging
+from threading import Thread
+
+from flask import request, Response
 from flask_restful import Resource
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from json import loads
+from bson.json_util import dumps
+
 from . import attendance_api
-from flask import Flask, request
-from flask_bcrypt import Bcrypt
+from . import attendance_helper_functions as ahf
+from attendance.models import Classes
 from auth.models import Teacher
 from database import DB
-from threading import Thread
-import time
-
-from . import attendance_helper_functions as ahf
-
-from json import loads
-from bson.json_util import dumps
-
 from utils import helper_functions as hf
-from utils import file_helper_functions as fhf
 from utils import webcam
 from utils import videoStream
-from json import loads
-from bson.json_util import dumps
 
-from flask_jwt_extended import (
-    create_access_token,
-    create_refresh_token,
-    jwt_required,
-    get_jwt_identity,
-    get_jti
-)
+logger = logging.getLogger(__name__)
 
-@ attendance_api.resource("/userinfo")
+
+@attendance_api.resource("/userinfo")
 class UserInfo(Resource):
-    @ jwt_required()
+    @jwt_required()
     def get(self):
         try:
             username = get_jwt_identity()
-            user = DB.find_one(Teacher.collection,{"user_id":username})
-            assert user, f"user doesn't exist"
+            user = DB.find_one(Teacher.collection, {"user_id": username})
+            if not user:
+                raise ValueError("User doesn't exist")
 
-            # return the command line output as the response
-            return (hf.success(
+            return (
+                hf.success(
                     "user info",
-                    "user info fetched succesfully",
+                    "user info fetched successfully",
                     loads(dumps(user)),
-                    ),
-                    200
-                    )
+                ),
+                200,
+            )
 
         except Exception as e:
-            return (hf.failure(
-
-                    "user Info",
-                    str(e),
-                    ),
-                    500
-                    )
+            return (
+                hf.failure("user Info", str(e)),
+                500,
+            )
 
 
-@ attendance_api.resource("/takeattendance")
+@attendance_api.resource("/takeattendance")
 class TakeAttendance(Resource):
-    # @ jwt_required()
+    @jwt_required()
     def post(self):
         try:
             inputData = request.get_json()
-            subject_name, class_name, attandence_time = inputData['subjectname'], inputData['classname'] , inputData['time']
-            names=set()
-            def long_recognization(time):
-              global names
-              names = webcam.predict(time)
-              names = list(names)
-              class_attendance = Classes(class_name, subject_name, names)
-              if class_attendance.check_subject():
-                class_attendance.add_date()
-              elif class_attendance.check_class():
-                class_attendance.add_subject()
-              else:
-                class_attendance.save()
-              print(names)
+            subject_name = inputData["subjectname"]
+            class_name = inputData["classname"]
+            attendance_time = inputData["time"]
 
-            thread = Thread(target=long_recognization, kwargs={'time': attandence_time})
+            def long_recognition(time):
+                names = webcam.predict(time)
+                names = list(names)
+                class_attendance = Classes(class_name, subject_name, names)
+                if class_attendance.check_subject():
+                    class_attendance.add_date()
+                elif class_attendance.check_class():
+                    class_attendance.add_subject()
+                else:
+                    class_attendance.save()
+                logger.info("Recognized names: %s", names)
+
+            thread = Thread(
+                target=long_recognition, kwargs={"time": attendance_time}
+            )
             thread.start()
 
-            # return the command line output as the response
-            return (hf.success(
+            return (
+                hf.success(
                     "take attendance",
-                    f"attendance started for {attandence_time} minutes",
-                    ),
-                    200
-                    )
+                    f"attendance started for {attendance_time} minutes",
+                ),
+                200,
+            )
 
         except Exception as e:
-            return (hf.failure(
-
-                    "take attendance",
-                    str(e),
-                    ),
-                    500
-                    )
+            return (
+                hf.failure("take attendance", str(e)),
+                500,
+            )
 
 
-@ attendance_api.resource("/getattendancelist")
+@attendance_api.resource("/getattendancelist")
 class GetAttendanceList(Resource):
-  def get(self):
-    try:
-      inputData = request.args
-      class_name = inputData.get('classname')
-      subject_name = inputData.get('subjectname')
-      class_attendance = Classes(class_name)
-      class_attendance = class_attendance.find_attendance()   
-      attendance_list = class_attendance['attendance'][subject_name]
-      return (hf.success(
-                    "get attendance list",
-                    f"attendance list for {class_name}, ({subject_name}).",
-                    attendance_list
-                    ),
-                    200
-                    )
-
-    except Exception as e:
-        return (hf.failure(
-                "get attendance list",
-                str(e),
-                ),
-                500
-                )
-
-@ attendance_api.resource("/getattendance")
-class GetAttendance(Resource):
-    # @ jwt_required()
+    @jwt_required()
     def get(self):
         try:
-            inputData = request.get_json()
-            subject_name, class_name, date = inputData['subjectname'], inputData['classname'], inputData['date']
-
-            class_attendance = Classes(class_name)
-            classattendance = class_attendance.find_attendance()
-            print(classattendance)
-            attendance = classattendance['attendance'][subject_name][date]
-            # return the command line output as the response
-            return (hf.success(
-                    "get attendance",
-                    f"attendance for {inputData['date']}.",
-                    attendance
-                    ),
-                    200
-                    )
+            inputData = request.args
+            class_name = inputData.get("classname")
+            subject_name = inputData.get("subjectname")
+            class_obj = Classes(class_name)
+            class_attendance = class_obj.find_attendance()
+            if not class_attendance:
+                raise ValueError(f"Class '{class_name}' not found")
+            if subject_name not in class_attendance.get("attendance", {}):
+                raise ValueError(
+                    f"Subject '{subject_name}' not found for class '{class_name}'"
+                )
+            attendance_list = class_attendance["attendance"][subject_name]
+            return (
+                hf.success(
+                    "get attendance list",
+                    f"attendance list for {class_name}, ({subject_name}).",
+                    attendance_list,
+                ),
+                200,
+            )
 
         except Exception as e:
-            return (hf.failure(
+            return (
+                hf.failure("get attendance list", str(e)),
+                500,
+            )
 
+
+@attendance_api.resource("/getattendance")
+class GetAttendance(Resource):
+    @jwt_required()
+    def get(self):
+        try:
+            inputData = request.args
+            subject_name = inputData.get("subjectname")
+            class_name = inputData.get("classname")
+            date = inputData.get("date")
+
+            class_obj = Classes(class_name)
+            classattendance = class_obj.find_attendance()
+            if not classattendance:
+                raise ValueError(f"Class '{class_name}' not found")
+            attendance_data = classattendance.get("attendance", {})
+            if subject_name not in attendance_data:
+                raise ValueError(
+                    f"Subject '{subject_name}' not found for class '{class_name}'"
+                )
+            if date not in attendance_data[subject_name]:
+                raise ValueError(f"No attendance data for date '{date}'")
+            attendance = attendance_data[subject_name][date]
+
+            return (
+                hf.success(
                     "get attendance",
-                    str(e),
-                    ),
-                    401
-                    )
+                    f"attendance for {date}.",
+                    attendance,
+                ),
+                200,
+            )
+
+        except Exception as e:
+            return (
+                hf.failure("get attendance", str(e)),
+                401,
+            )
 
 
-@ attendance_api.resource("/getinfo")
+@attendance_api.resource("/getinfo")
 class GetStudentInfo(Resource):
-    # @ jwt_required()
-    
-    
+    @jwt_required()
     def get(self):
         try:
             dataIn = request.args
-            class_name = dataIn.get('classname')
-            subject_name = dataIn.get('subjectname')
-            class_attendance = Classes(class_name)
-            classattendance = class_attendance.find_attendance()
-            print(classattendance)
-            attendance = classattendance['attendance'][subject_name]
+            class_name = dataIn.get("classname")
+            subject_name = dataIn.get("subjectname")
+            class_obj = Classes(class_name)
+            classattendance = class_obj.find_attendance()
+            if not classattendance:
+                raise ValueError(f"Class '{class_name}' not found")
+            attendance_data = classattendance.get("attendance", {})
+            if subject_name not in attendance_data:
+                raise ValueError(
+                    f"Subject '{subject_name}' not found for class '{class_name}'"
+                )
+            attendance = attendance_data[subject_name]
             total_days = len(attendance)
             working_days = ahf.countDays(attendance)
             return_item = {
-                          'total_days': total_days,
-                          'working_days': working_days
-                          }
+                "total_days": total_days,
+                "working_days": working_days,
+            }
 
-            # return the command line output as the response
-            return (hf.success(
+            return (
+                hf.success(
                     "get student info",
-                    f"sucessfully loaded.",
-                    return_item
-                    ),
-                    200
-                    )
+                    "successfully loaded.",
+                    return_item,
+                ),
+                200,
+            )
 
         except Exception as e:
-            return (hf.failure(
-
-                    "get student info",
-                    str(e),
-                    ),
-                    401
-                    )
+            return (
+                hf.failure("get student info", str(e)),
+                401,
+            )
 
 
-
-@ attendance_api.resource("/getstream/<float:time>")
+@attendance_api.resource("/getstream/<float:time>")
 class Stream(Resource):
-    # @ jwt_required()
+    @jwt_required()
     def get(self, time):
         try:
-          src = 0
-          vid = videoStream.WebcamVideoStream(src,time) 
-            # return the command line output as the response
-          return Response(vid.update(), mimetype='multipart/x-mixed-replace; boundary=frame')
+            src = 0
+            vid = videoStream.WebcamVideoStream(src, time)
+            return Response(
+                vid.update(),
+                mimetype="multipart/x-mixed-replace; boundary=frame",
+            )
         except Exception as e:
-            return (hf.failure(
-
-                    "get stream",
-                    str(e),
-                    ),
-                    500
-                    )
-
-
-
-
+            return (
+                hf.failure("get stream", str(e)),
+                500,
+            )

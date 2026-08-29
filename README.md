@@ -80,7 +80,7 @@ Face-Recognition-Attendance-System/
 
 ### Prerequisites
 
-- **Python 3.8+** and `pip`
+- **Python 3.9+** and `pip` (3.9–3.12 if installing the TensorFlow-based ML stack)
 - **Flutter SDK** (>= 2.15.1)
 - **MongoDB** instance (local or cloud)
 
@@ -118,11 +118,26 @@ After training, download these files from `gdrive/My Drive/project` into the `Ba
 
 ```bash
 cd Backend
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Core API only (auth, attendance CRUD):
 pip install -r requirements.txt
+
+# Or, everything including the face-recognition/training stack
+# (needs a Python version with TensorFlow wheels, 3.9–3.12):
+pip install -r requirements-ml.txt
+
+# Optional: copy and edit environment variables
+cp .env.example .env
+
 source ./run.sh
 ```
 
-The API server will start at `http://0.0.0.0:5000`.
+The API server will start at `http://0.0.0.0:5000`. MongoDB must be
+running (default `mongodb://localhost:27017`, override with `MONGO_URI`) —
+the server boots without it, but data routes will return errors until it
+is available.
 
 ### 3. Frontend Setup
 
@@ -140,9 +155,19 @@ flutter run
 |--------|-----------------------|--------------------------------|
 | GET    | `/`                   | Health check                   |
 | GET    | `/face/<imagename>`   | Retrieve a detected face image |
-| —      | `/auth/...`           | Authentication routes          |
-| —      | `/attendance/...`     | Attendance management routes   |
-| —      | `/train/...`          | Model training routes          |
+| POST   | `/user/register`      | Register a new teacher account |
+| POST   | `/user/login`         | Log in, returns JWT tokens     |
+| POST   | `/user/refresh`       | Refresh the access token       |
+| POST   | `/user/logout`        | Revoke the current token       |
+| GET    | `/api/userinfo`       | Logged-in teacher's profile    |
+| POST   | `/api/takeattendance` | Start webcam attendance session|
+| GET    | `/api/getattendancelist` | Dates with attendance for a class/subject |
+| GET    | `/api/getattendance`  | Attendees for a specific date  |
+| GET    | `/api/getinfo`        | Per-student attendance counts  |
+| GET    | `/api/getstream/<time>` | Live webcam MJPEG stream     |
+| POST   | `/train/check`        | Detect faces in uploaded images|
+| POST   | `/train/upload`       | Upload labeled training images |
+| POST   | `/train/start`        | Start model training           |
 
 ---
 
