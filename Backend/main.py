@@ -1,70 +1,54 @@
-from flask import Flask, Blueprint, after_this_request, send_file, send_from_directory, render_template
-from flask.templating import render_template_string
-from flask_jwt_extended import jwt_manager, JWTManager
-from attendance import attendance_bp
-from train import train_bp
-from flask_restful import Resource, Api
-from config import JWT_SECRET_KEY
-from flask_cors import CORS
-from auth import user_bp
-from flask import request
-import uuid
-from flask import Response
+import logging
 import os
 
+from flask import Flask, send_from_directory
+from flask_cors import CORS
+from config import JWT_SECRET_KEY
+from extensions import bcrypt, jwt, BLOCKLIST
 
-UPLOAD_FOLDER = 'uploads'
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+UPLOAD_FOLDER = "uploads"
+os.makedirs(os.path.join(UPLOAD_FOLDER, "temp"), exist_ok=True)
+os.makedirs(os.path.join(UPLOAD_FOLDER, "datasets"), exist_ok=True)
 
 app = Flask(__name__)
+app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["JWT_SECRET_KEY"] = JWT_SECRET_KEY
+# Let flask-jwt-extended errors (e.g. missing/expired token) reach the
+# client as proper 401 responses instead of flask-restful's generic 500.
+app.config["PROPAGATE_EXCEPTIONS"] = True
 
+bcrypt.init_app(app)
+jwt.init_app(app)
+CORS(app)
+
+from auth import user_bp
+from attendance import attendance_bp
+from train import train_bp
 
 app.register_blueprint(user_bp)
 app.register_blueprint(attendance_bp)
 app.register_blueprint(train_bp)
-app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
-app.config['JWT_SECRET_KEY'] = JWT_SECRET_KEY
 
 
-# import dropbox
-# @app.route("/", methods=['GET', 'POST'])
-# def hello():
-#     return {1:2}
-
-
-@app.route('/')
+@app.route("/")
 def index():
-    @after_this_request
-    def add_header(response):
-        print("after request")
-        return response
-    return 'Hello World!'
+    return "Hello World!"
 
 
-@app.route('/face/<string:imagename>', methods=['GET', 'POST'])
+@app.route("/face/<string:imagename>", methods=["GET", "POST"])
 def download_and_remove_detected_face(imagename):
-    return send_from_directory(app.config['UPLOAD_FOLDER'],
-                               'temp/'+imagename)
-
-
-jwt = JWTManager(app)
-
-
-@jwt.additional_claims_loader
-def add_claims_to_jwt(identity):
-    return {
-        'data1': 'happy coding ',
-        'data2': 'happy coding 2',
-
-    }
+    return send_from_directory(app.config["UPLOAD_FOLDER"], "temp/" + imagename)
 
 
 @jwt.token_in_blocklist_loader
-def check_if_token_in_blocklist(_,decrypted_token):
-    return decrypted_token['jti'] in {"[blocklist of jti]"}
-    #  modify this as per the need later
-
-
-CORS(app)  # This will enable CORS for all routes
+def check_if_token_in_blocklist(_, decrypted_token):
+    return decrypted_token["jti"] in BLOCKLIST
 
 
 if __name__ == "__main__":
